@@ -1,25 +1,50 @@
-/* Service Worker — Transportadora Casagrande
-   Cacheia o casco do app (abre instantâneo e funciona offline para a interface).
-   Dados da planilha SEMPRE vêm da rede (sem cache). */
-const CACHE='tc-v2';
-const CASCO=['./index.html','./manifest.json','./icon-192.png','./icon-512.png'];
+/* ============================================================================
+   SERVICE WORKER DE DESREGISTRO
+   ----------------------------------------------------------------------------
+   Este arquivo NÃO guarda cache de nada. Ele existe com o mesmo nome (sw.js)
+   do service worker antigo porque é assim que o navegador o substitui: o
+   registro aponta para /sw.js, o navegador busca esse caminho, encontra este
+   código e o instala no lugar do antigo.
 
-self.addEventListener('install',e=>{
-  e.waitUntil(caches.open(CACHE).then(c=>c.addAll(CASCO)).then(()=>self.skipWaiting()));
-});
-self.addEventListener('activate',e=>{
-  e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));
-});
-self.addEventListener('fetch',e=>{
-  const url=new URL(e.request.url);
-  // API do Apps Script e logo: SEMPRE rede, nunca cacheia
-  if(url.hostname==='script.google.com')return;
-  // casco do app: rede primeiro, cache como fallback (offline)
-  e.respondWith(
-    fetch(e.request).then(r=>{
-      const copia=r.clone();
-      caches.open(CACHE).then(c=>c.put(e.request,copia)).catch(()=>{});
-      return r;
-    }).catch(()=>caches.match(e.request).then(m=>m||caches.match('./index.html')))
+   Ao instalar, ele:
+     1. apaga todos os caches do app antigo;
+     2. se desregistra;
+     3. deixa de interceptar qualquer requisição.
+
+   Sem isso, o celular de quem já usou o app antigo continuaria servindo a
+   versão em cache — e a pessoa nunca cairia no app novo.
+   ========================================================================== */
+
+self.addEventListener('install', function (event) {
+  self.skipWaiting();
+  event.waitUntil(
+    caches.keys().then(function (chaves) {
+      return Promise.all(chaves.map(function (k) {
+        return caches.delete(k).catch(function () {});
+      }));
+    })
   );
 });
+
+self.addEventListener('activate', function (event) {
+  event.waitUntil((async function () {
+    try {
+      const chaves = await caches.keys();
+      await Promise.all(chaves.map(function (k) {
+        return caches.delete(k).catch(function () {});
+      }));
+    } catch (e) {}
+
+    try {
+      await self.clients.claim();
+      const lista = await self.clients.matchAll({ type: 'window' });
+      lista.forEach(function (c) {
+        try { c.navigate('https://casagrande-empresas.vercel.app'); } catch (e) {}
+      });
+    } catch (e) {}
+
+    try { await self.registration.unregister(); } catch (e) {}
+  })());
+});
+
+/* Nenhum fetch handler: o navegador passa a ir direto na rede. */
